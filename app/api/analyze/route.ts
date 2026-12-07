@@ -1,12 +1,12 @@
-import OpenAI from "openai";
+import { GoogleGenAI } from "@google/genai";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  if (!process.env.OPENAI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY) {
     return NextResponse.json(
-      { error: "The app is missing its OpenAI API key. Add OPENAI_API_KEY to .env.local and restart the server." },
+      { error: "The app is missing its Gemini API key. Add GEMINI_API_KEY to .env.local and restart the server." },
       { status: 500 },
     );
   }
@@ -26,30 +26,29 @@ export async function POST(request: Request) {
   }
 
   try {
-    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content: "You create accurate, concise meeting notes from transcripts. Return a JSON object with exactly these keys: summary (string, 2-4 sentences), decisions (array of strings), actionItems (array of objects with task, owner, dueDate strings). Do not invent details. Use 'Not specified' for an unknown owner or due date. If there are no decisions or action items, return empty arrays.",
-        },
-        { role: "user", content: `Create notes from this transcript:\n\n${transcript}` },
-      ],
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    const response = await ai.models.generateContent({
+      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      contents: `Create accurate, concise meeting notes from the transcript below. Do not invent details. Return JSON with exactly these keys: summary (string, 2-4 sentences), decisions (array of strings), actionItems (array of objects with task, owner, dueDate strings). Use "Not specified" for an unknown owner or due date. Use empty arrays if there are no decisions or action items.\n\nTRANSCRIPT:\n${transcript}`,
+      config: {
+        responseMimeType: "application/json",
+      },
     });
 
-    const content = completion.choices[0]?.message.content;
+    const content = response.text;
     if (!content) {
       return NextResponse.json({ error: "The AI returned an empty response. Please try again." }, { status: 502 });
     }
 
-    const notes = JSON.parse(content);
+    const notes: unknown = JSON.parse(content);
+    if (!notes || typeof notes !== "object" || !("summary" in notes) || !("decisions" in notes) || !("actionItems" in notes)) {
+      return NextResponse.json({ error: "The AI returned notes in an unexpected format. Please try again." }, { status: 502 });
+    }
     return NextResponse.json({ notes });
   } catch (error) {
     console.error("Meeting transcript analysis failed:", error);
     return NextResponse.json(
-      { error: "We couldn't analyze the transcript. Check your API key and account usage, then try again." },
+      { error: "We couldn't analyze the transcript. Check your Gemini API key and account usage, then try again." },
       { status: 502 },
     );
   }
